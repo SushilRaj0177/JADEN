@@ -236,6 +236,70 @@ def test_romaji_is_hepburn_whatever_the_source_file_spells():
     assert jaden.normalize("東京都港区芝公園4-2-8").romaji == "4-2-8 Shibakoen, Minato-ku, Tokyo 105-0011"
 
 
+@pytest.mark.parametrize("romaji, kana, name, hepburn", [
+    # の / ノ / 之 is a word of its own: the vowels either side of it are two sounds, not one long vowel
+    ("MARUNOUCHI", "マルノウチ", "丸の内", "MARUNOUCHI"),
+    ("MARUNOUCHI", "マルノウチ", "丸ノ内", "MARUNOUCHI"),
+    ("HORINOUCHI", "ホリノウチ", "堀之内", "HORINOUCHI"),
+    ("SAKANOUE", "サカノウエ", "坂ノ上", "SAKANOUE"),
+    ("SHIKINOOKA", "シキノオカ", "四季の丘", "SHIKINOOKA"),
+    ("GOUNOURACHOU OOURAFURE", "ゴウノウラチョウオオウラフレ", "郷ノ浦町大浦触", "GONOURACHO OURAFURE"),
+    ("JOUNOUCHI", "ジョウノウチ", "城之内", "JONOUCHI"),            # 城 ジョウ is still one long vowel
+    # Other kana written in the name are a word of their own too
+    ("SHIMOOSOTSUBETSU", "シモオソツベツ", "下オソツベツ", "SHIMOOSOTSUBETSU"),
+    ("NISHIINTAA", "ニシインター", "西インター", "NISHIINTA"),
+    ("YATSUUMECHOU", "ヤツウメチョウ", "八ツ梅町", "YATSUUMECHO"),
+    ("NOURITSU", "ノーリツ", "ノーリツ", "NORITSU"),                 # ー belongs to the sound before it
+    # Long vowels inside one word still fold
+    ("TOUKYOU", "トウキョウ", "東京", "TOKYO"),
+    ("SHIBAKOUEN", "シバコウエン", "芝公園", "SHIBAKOEN"),
+    ("JIYUUGAOKA", "ジユウガオカ", "自由が丘", "JIYUGAOKA"),
+    ("KASUMIGASEKI", "カスミガセキ", "霞が関", "KASUMIGASEKI"),
+    ("KASUMIGASEKI", "カスミガセキ", "霞ケ関", "KASUMIGASEKI"),
+    ("ICHINOMIYA", "イチノミヤ", "一の宮", "ICHINOMIYA"),
+    ("ICHINOMIYA", "イチノミヤ", "一ノ宮", "ICHINOMIYA"),
+    ("HACCHOUDAIRA", "ハッチョウダイラ", "八丁平", "HATCHODAIRA"),
+    ("NAKATADO GUN MANNOU CHOU", "ナカタドグンマンノウチョウ", "仲多度郡まんのう町", "NAKATADO GUN MANNO CHO"),  # 満濃
+    # Kanji next to kanji show no break, and romaji that reads the name differently from the kana gives
+    # nothing to go by: both fold as before
+    ("YAMANOUCHI", "ヤマノウチ", "山内", "YAMANOCHI"),
+    ("HONJOU", "ホンジョ", "本所", "HONJO"),
+])
+def test_long_vowels_fold_only_inside_one_word(romaji, kana, name, hepburn):
+    from jaden.data.build_gazetteer import _hepburn
+    assert _hepburn(romaji, kana, name) == hepburn
+
+
+@pytest.mark.parametrize("lg_code, town, romaji", [
+    ("131016", "丸の内", "MARUNOUCHI"),        # 千代田区
+    ("231061", "丸の内", "MARUNOUCHI"),        # 名古屋市中区
+    ("132012", "堀之内", "HORINOUCHI"),        # 八王子市
+    ("462012", "坂之上", "SAKANOUE"),          # 鹿児島市
+    ("131016", "霞が関", "KASUMIGASEKI"),
+    ("132241", "一ノ宮", "ICHINOMIYA"),        # 多摩市
+    ("152161", "一の宮", "ICHINOMIYA"),        # 糸魚川市
+])
+def test_bundled_town_romaji_keeps_the_words_of_the_name(lg_code, town, romaji):
+    from jaden.core.townkey import town_key
+    from jaden.engine import get_engine
+    assert get_engine().gazetteer.towns_in(lg_code)[town_key(town)].romaji == romaji
+
+
+@pytest.mark.parametrize("lg_code, romaji", [
+    ("205613", "SHIMOTAKAI GUN YAMANOUCHI MACHI"),     # 山ノ内町
+    ("213829", "AMPACHI GUN WANOUCHI CHO"),            # 輪之内町
+    ("462136", "NISHINOOMOTE SHI"),                    # 西之表市
+    ("374067", "NAKATADO GUN MANNO CHO"),              # まんのう町
+])
+def test_bundled_municipality_romaji_keeps_the_words_of_the_name(lg_code, romaji):
+    from jaden.readings import _municipality_readings
+    assert _municipality_readings()[lg_code]["romaji"] == romaji
+
+
+def test_english_line_of_a_town_named_with_no():
+    assert jaden.normalize("東京都千代田区丸の内1-9-1").romaji == "1-9-1 Marunouchi, Chiyoda-ku, Tokyo 100-0005"
+
+
 # --- the municipality written wrongly --------------------------------------------------------
 
 @pytest.mark.parametrize("address, lg_code, canonical", [

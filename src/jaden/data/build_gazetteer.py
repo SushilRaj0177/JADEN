@@ -40,7 +40,7 @@ import urllib.request
 import zipfile
 from datetime import date
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Any
+from typing import Callable, Dict, List, Optional, Set, Tuple, Any
 
 from ..core.townkey import TOWN_KEY_VERSION, town_key, split_chome
 from ..models.codes import calculate_modulus11_check_digit
@@ -171,19 +171,205 @@ def _spells_long_vowels(rome_rows: List[List[str]]) -> bool:
     return bool(towns) and sum("OU" in t for t in towns) > len(towns) / 5
 
 
-def _hepburn(romaji: str, kana: str = "") -> str:
+def _hepburn(romaji: str, kana: str = "", name: str = "") -> str:
     """Hepburn spelling as written on mail from a letter-by-letter transliteration.
 
     Long vowels are not written (OU, OO -> O; UU -> U), ん is M before B, M and P, and a doubled CH is
-    TCH. Checked against the 121,930 town names both file versions share: 99.5% come out exactly as
-    Japan Post spelt them before.
+    TCH. A long vowel is one sound inside one word: two vowels on either side of a word break of the
+    name are both written (丸の内 マル・ノ・ウチ 'MARUNOUCHI', 四季の丘 'SHIKINOOKA'). The breaks are those the
+    name shows, see _word_breaks; without the name (or the kana) every long vowel is folded.
+
+    Checked against the 121,760 postal rows both file versions spell: 99.2% come out exactly as Japan Post
+    spelt them before. Most of the rest are names joined by の, ノ or 之, which the old file folded across
+    the words too ('MARUNOCHI').
     """
-    s = re.sub(r"OU|OO", "O", romaji).replace("UU", "U")
+    s = _mark_word_breaks(romaji, kana, name) if name else romaji
+    s = re.sub(r"OU|OO", "O", s).replace("UU", "U")
     if "ー" in kana:
         # Loanwords: 'SENTAA' (センター), 'PAAKU' (パーク), 'BIRUDHINGU'
         s = s.replace("AA", "A").replace("II", "I").replace("EE", "E")
-    s = re.sub(r"N(?=[BMP])", "M", s)
+    s = re.sub(r"N(?=[BMP])", "M", s.replace(_WORD_BREAK, ""))
     return s.replace("CCH", "TCH")
+
+
+# Japan Post spells each kana one way (its ローマ字変換仕様), so every letter of its romaji can be traced back
+# to the kana it spells, and from the kana to the character of the name read with it
+_KANA_ROWS = (
+    ("アイウエオ", "A I U E O"), ("カキクケコ", "KA KI KU KE KO"), ("サシスセソ", "SA SHI SU SE SO"),
+    ("タチツテト", "TA CHI TSU TE TO"), ("ナニヌネノ", "NA NI NU NE NO"), ("ハヒフヘホ", "HA HI FU HE HO"),
+    ("マミムメモ", "MA MI MU ME MO"), ("ヤユヨ", "YA YU YO"), ("ラリルレロ", "RA RI RU RE RO"),
+    ("ワヰヱヲン", "WA I E O N"), ("ガギグゲゴ", "GA GI GU GE GO"), ("ザジズゼゾ", "ZA JI ZU ZE ZO"),
+    ("ダヂヅデド", "DA JI ZU DE DO"), ("バビブベボ", "BA BI BU BE BO"), ("パピプペポ", "PA PI PU PE PO"),
+    ("ヴ", "BU"),
+)
+_KANA_LETTERS: Dict[str, str] = {k: r for row, letters in _KANA_ROWS for k, r in zip(row, letters.split())}
+_SMALL_KANA: Dict[str, str] = {"ャ": "A", "ュ": "U", "ョ": "O", "ァ": "A", "ィ": "I", "ゥ": "U", "ェ": "E", "ォ": "O"}
+_CONSONANTS = frozenset("BCDFGHJKMNPRSTWYZ")
+_WORD_BREAK = "\x1f"        # never in Japan Post's file: marks where one word of a name ends and the next begins
+_LONGEST_READING = 10       # sounds one character of a name can be read with
+
+
+def _katakana(text: str) -> str:
+    return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in text)
+
+
+def _is_kana(sound: str) -> bool:
+    return "ァ" <= sound[:1] <= "ヺ" or sound[:1] == "ー"
+
+
+def _kana_units(kana: str) -> List[Tuple[str, str]]:
+    """A reading cut into its sounds, each with the letters Japan Post spells it with:
+    'ハッチョウ' -> ハ HA, ッ C, チョ CHO, ウ U. Digits stand for themselves; 、 and ・ are written '.'."""
+    chars = [c for c in _katakana(unicodedata.normalize("NFKC", kana)) if not c.isspace()]
+    units: List[Tuple[str, str]] = []
+    i = 0
+    while i < len(chars):
+        c = chars[i]
+        small = chars[i + 1] if i + 1 < len(chars) else ""
+        letters = _KANA_LETTERS.get(c)
+        if letters is not None and small in _SMALL_KANA:
+            vowel = _SMALL_KANA[small]
+            if small in "ャュョ" and len(letters) > 1 and letters.endswith("I"):
+                # キャ KYA, ニュ NYU; シャ SHA, チュ CHU, ジョ JO
+                letters = letters[:-1] + ("" if letters in ("SHI", "CHI", "JI") else "Y") + vowel
+            else:
+                letters = "FU" if c + small == "フゥ" else letters + vowel     # ファ FUA, ティ TEI, ウェ UE
+            units.append((c + small, letters))
+            i += 2
+            continue
+        if letters is None:
+            if c == "ー":
+                # The vowel before it again, U after O: 'NOURITSU' (ノーリツ), 'SENTAA' (センター)
+                last = units[-1][1][-1:] if units else ""
+                letters = "U" if last == "O" else last if last in ("A", "I", "U", "E") else ""
+            else:
+                letters = "." if c in "、・" else c
+        units.append((c, letters))
+        i += 1
+    for k, (c, _) in enumerate(units):
+        if c == "ッ":
+            # The consonant after it doubled; C before CH ('ECCHUU')
+            after = units[k + 1][1] if k + 1 < len(units) else ""
+            units[k] = (c, "C" if after.startswith("CH") else after[:1] if after[:1] in _CONSONANTS else "")
+    return units
+
+
+def _name_tokens(name: str) -> List[Tuple[str, str]]:
+    """The characters of a name as (class, kana): 'no' for the particle の, ノ or 之; 'kana' for other kana
+    written in the name; 'sign' for digits and punctuation; 'kanji' for a character with a reading of its own.
+    の or ノ with kana on both sides may be a sound of a word written in kana (まんのう 満濃), so it counts as kana."""
+    chars = _katakana(unicodedata.normalize("NFKC", name))
+    tokens: List[Tuple[str, str]] = []
+    for i, c in enumerate(chars):
+        if c in _SMALL_KANA and tokens and tokens[-1][0] == "kana":
+            tokens[-1] = ("kana", tokens[-1][1] + c)        # 'ニュ' is one sound
+        elif c == "之" or (c == "ノ" and not (0 < i < len(chars) - 1 and _is_kana(chars[i - 1])
+                                              and _is_kana(chars[i + 1]))):
+            tokens.append(("no", "ノ"))
+        elif _is_kana(c):
+            tokens.append(("kana", c))
+        elif c.isdigit() or unicodedata.category(c)[0] in "PS":
+            tokens.append(("sign", c))
+        elif not c.isspace():
+            tokens.append(("kanji", c))
+    return tokens
+
+
+def _read_as(written: str, sound: str) -> bool:
+    """Kana written in a name, read as this sound (ケ and ヶ are also read カ or ガ: 霞ケ関 カスミガセキ)."""
+    return (written == sound or (written in ("ケ", "ヶ", "ヵ") and sound in ("カ", "ガ", "ケ"))
+            or (written == "ツ" and sound == "ヅ"))
+
+
+def _word_breaks(name: str, units: List[Tuple[str, str]]) -> Set[int]:
+    """The sounds of a reading that begin a new word of the name, as far as the name shows them: either side of
+    the particle の / ノ / 之 (丸の内 マル|ノ|ウチ) and either end of other kana written in the name (下オソツベツ
+    シモ|オソツベツ). Kanji next to kanji show nothing. A break is taken only where every way of reading the name's
+    characters with the reading's sounds puts it."""
+    tokens = _name_tokens(name)
+    if all(kind == "kanji" for kind, _ in tokens):
+        return set()
+    n, m = len(tokens), len(units)
+    kana = [_is_kana(u) for u, _ in units]
+    # A character with a reading of its own is read with one or more sounds, the first not ッ, ン or ー
+    starts = [kana[j] and units[j][0][0] not in "ッンー" for j in range(m)]
+
+    def fits(i: int, j: int) -> bool:
+        return j < m and _read_as(tokens[i][1], units[j][0])
+
+    def reading_ends(j: int) -> List[int]:
+        if j >= m or not starts[j]:
+            return []
+        ends: List[int] = []
+        k = j
+        while k < m and k - j < _LONGEST_READING and kana[k]:
+            k += 1
+            ends.append(k)
+        return ends
+
+    # after[i][j]: ways to read tokens i.. with sounds j..; before[i][j]: ways to read tokens ..i-1 with sounds ..j-1
+    after = [[0] * (m + 2) for _ in range(n + 1)]
+    after[n][m] = 1
+    for i in range(n - 1, -1, -1):
+        for j in range(m, -1, -1):
+            if tokens[i][0] != "kanji":
+                after[i][j] = after[i + 1][j + 1] if fits(i, j) else 0
+            else:
+                after[i][j] = sum(after[i + 1][k] for k in reading_ends(j))
+    if not after[0][0]:
+        return set()            # the reading does not fit the name: nothing to go by
+    before = [[0] * (m + 2) for _ in range(n + 1)]
+    before[0][0] = 1
+    for i in range(n):
+        for j in range(m + 1):
+            if before[i][j]:
+                if tokens[i][0] != "kanji":
+                    if fits(i, j):
+                        before[i + 1][j + 1] += before[i][j]
+                else:
+                    for k in reading_ends(j):
+                        before[i + 1][k] += before[i][j]
+
+    place: Dict[int, int] = {}          # token -> the one sound it is read with in every reading
+    for i, (kind, _) in enumerate(tokens):
+        if kind != "kanji":
+            spots = [j for j in range(m) if before[i][j] and fits(i, j) and after[i + 1][j + 1]]
+            if len(spots) == 1:
+                place[i] = spots[0]
+    breaks: Set[int] = set()
+    for i in range(1, n):
+        left, right = tokens[i - 1][0], tokens[i][0]
+        if left == right != "no":
+            continue            # inside one run of kanji, of kana or of signs
+        start = place[i] if i in place else place[i - 1] + 1 if i - 1 in place else None
+        # ー always belongs to the sound before it
+        if start is not None and 0 < start < m and units[start][0] != "ー":
+            breaks.add(start)
+    return breaks
+
+
+def _mark_word_breaks(romaji: str, kana: str, name: str) -> str:
+    """The romaji with _WORD_BREAK before the first letter of each word the name shows, when the romaji spells the
+    kana letter by letter (or the start of it, cut at 35 characters). Otherwise unchanged."""
+    units = _kana_units(kana)
+    if not "".join(letters for _, letters in units).startswith(re.sub(r"[ \-]", "", romaji)):
+        return romaji           # the romaji reads the name differently (本所 ホンジョ 'HONJOU'): nothing to go by
+    breaks = _word_breaks(name, units)
+    starts: Set[int] = set()
+    at = 0
+    for j, (_, letters) in enumerate(units):
+        if j in breaks:
+            starts.add(at)
+        at += len(letters)
+    out: List[str] = []
+    at = 0
+    for ch in romaji:
+        if ch not in " -":      # Japan Post's own word spaces, and the hyphen after a number ('7-BANCHOU')
+            if at in starts:
+                out.append(_WORD_BREAK)
+            at += 1
+        out.append(ch)
+    return "".join(out)
 
 
 _KANA_SUFFIX_ROMAJI = (("チョウ", "CHO"), ("マチ", "MACHI"), ("ムラ", "MURA"), ("ソン", "SON"), ("シ", "SHI"), ("ク", "KU"))
@@ -248,8 +434,8 @@ def build(out_dir: Path, cache_dir: Path, log: Callable[[str], None] = print) ->
     if long_vowels:
         log("Japan Post romaji spells long vowels; converting to Hepburn")
 
-    def _romaji(text: str, kana: str = "") -> str:
-        return _hepburn(text, kana) if long_vowels else text
+    def _romaji(text: str, kana: str = "", name: str = "") -> str:
+        return _hepburn(text, kana, name) if long_vowels else text
 
     romaji_by_postal_town: Dict[Tuple[str, str, str], str] = {}
     for r in rome_rows:
@@ -263,7 +449,7 @@ def build(out_dir: Path, cache_dir: Path, log: Callable[[str], None] = print) ->
         lg = lg_code_for(r[0])
         base, kind = _clean_postal_town(r[8])
         kana = _PAREN.sub("", unicodedata.normalize("NFKC", r[5])).strip() if base else ""
-        romaji = _romaji(romaji_by_postal_town.get((r[2], _muni(r[7]), town_key(base)), ""), kana) if base else ""
+        romaji = _romaji(romaji_by_postal_town.get((r[2], _muni(r[7]), town_key(base)), ""), kana, base) if base else ""
         postal.append({"postal_code": r[2], "lg_code": lg, "key": town_key(base), "town": base, "kana": kana,
                        "romaji": romaji, "kind": kind, "chome": r[11],
                        "chomes": _postal_chomes(r[8]) if kind == "town" else ""})
@@ -277,7 +463,8 @@ def build(out_dir: Path, cache_dir: Path, log: Callable[[str], None] = print) ->
         rome_lg = lg_by_postal_muni.get((r[0], _muni(r[2])))
         if rome_lg and "romaji" not in municipality_readings.get(rome_lg, {}):
             entry = municipality_readings.setdefault(rome_lg, {})
-            entry["romaji"] = _repair_truncated_suffix(_romaji(r[5].strip()), entry.get("kana", ""))
+            entry["romaji"] = _repair_truncated_suffix(_romaji(r[5].strip(), entry.get("kana", ""), _muni(r[2])),
+                                                       entry.get("kana", ""))
             entry["prefecture_romaji"] = _romaji(r[4].strip())
     log(f"Japan Post rows: {len(postal)}")
 
