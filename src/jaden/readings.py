@@ -108,8 +108,9 @@ def romaji_address(pref: Optional[PrefectureRecord], muni: Optional[Municipality
     after_town = ""
     if (c.chome is None and c.ban is None and c.banchi is not None and town is not None
             and (getattr(town, "chomes", None) or getattr(town, "postal_has_chome", False))):
-        # '1-68' would read back as 1丁目68 in a town that has 丁目: the lot keeps its 番地
-        number_str = f"{c.banchi}番地" + (f"{c.edaban}" if c.edaban is not None else "")
+        # '1-68' would read back as 1丁目68 in a town that has 丁目: the lot keeps its mark, in English
+        # ('4-banchi-2', which reads back as 4番地の2)
+        number_str = f"{c.banchi}-banchi" + (f"-{c.edaban}" if c.edaban is not None else "")
     if c.lot_number:
         lead = f"{c.chome}-chome" if c.chome is not None else ""
         if re.match(r"\d", c.lot_number):

@@ -130,3 +130,39 @@ def test_stray_text_after_a_town_is_not_verified(text: str, town: str) -> None:
 def test_an_unmarked_aza_after_a_town_is_still_verified() -> None:
     # '吉良町中野' + '郷中': a 字 written without 字 below a registered 大字 is part of a real address
     assert jaden.normalize("愛知県西尾市吉良町中野郷中10").components.town_verified is True
+
+
+# Found by fuzzing one-character changes of real towns (Dec 2026): 丁 and the other lot-series letters lead a lot
+# number, but before a 丁目 of a town divided into 丁目 they are stray characters, not part of the town
+@pytest.mark.parametrize("text, suggestion", [
+    ("東京都港区芝公園丁四丁目二番八号", "東京都港区芝公園4丁目2番8号"),
+    ("埼玉県さいたま市浦和区高砂丁3-15-1", "埼玉県さいたま市浦和区高砂3丁目15番1号"),
+])
+def test_a_lot_series_letter_before_a_chome_is_stray(text: str, suggestion: str) -> None:
+    res = jaden.normalize(text)
+    assert res.components.town_verified is False
+    assert suggestion in res.suggestions
+
+
+def test_a_lot_series_letter_before_a_lot_still_reads() -> None:
+    res = jaden.normalize("高知県香美市土佐山田町甲394")
+    assert res.components.town_verified is True and res.canonical == "高知県香美市土佐山田町甲394番"
+
+
+# Found by fuzzing (Dec 2026): block numbers typed with spaces, with a space after the town too
+@pytest.mark.parametrize("text, canonical", [
+    ("東京都 港区 芝公園 4 2 8", "東京都港区芝公園4丁目2番8号"),
+    ("東京都港区芝公園　４　２　８", "東京都港区芝公園4丁目2番8号"),
+    ("東京都港区芝公園 4 2 8 302", "東京都港区芝公園4丁目2番8号 302"),
+    ("東京都港区芝公園4 2 8 302", "東京都港区芝公園4丁目2番8号 302"),
+    ("東京都江東区潮見188 703", "東京都江東区潮見188番 703号室"),      # a number and a room stay that
+])
+def test_spaced_block_numbers(text: str, canonical: str) -> None:
+    assert jaden.normalize(text).canonical == canonical
+
+
+# Found by fuzzing (Dec 2026): a lot in a town divided into 丁目 put Japanese into the English line ('4番地2 Shibakoen')
+def test_a_lot_in_a_chome_town_reads_in_english_and_back() -> None:
+    res = jaden.normalize("東京都港区芝公園4番地2")
+    assert res.romaji == "4-banchi-2 Shibakoen, Minato-ku, Tokyo 105-0011"
+    assert jaden.normalize(res.romaji).canonical == res.canonical == "東京都港区芝公園4番地の2"

@@ -113,7 +113,10 @@ _BLOCK_NUMBER_IN: Final[re.Pattern[str]] = re.compile(
 # Block numbers written with spaces for hyphens: '芝公園4 2 8', '芝公園4丁目 2 8' (two numbers after a name
 # are a number and a room: '潮見188 703')
 _SPACED_NUMBERS: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?<=[^\d\s\-])(\d{1,3}) +(\d{1,4}) +(\d{1,4})|(?<=丁目) *(\d{1,4}) +(\d{1,4}))(?= +[^\d\s]|$)")
+    r"(?:(?<=[^\d\s\-]) *(\d{1,3}) +(\d{1,4}) +(\d{1,4})|(?<=丁目) *(\d{1,4}) +(\d{1,4}))"
+    r"(?= +[^\d\s]| +\d{1,5}\s*(?:号室|室)?\s*$|$)")
+# (a space may stand between the name and the first number too: '芝公園 4 2 8', '芝公園　４　２　８'; and a last
+# number after them is the room: '芝公園 4 2 8 302')
 _BRACKETED: Final[re.Pattern[str]] = re.compile(r"\s*[(（][^)）]*[)）]")
 # Spaces between block markers and the next number ('4丁目 2番 8号'), but not before a room ('2番 301号室')
 _INNER_BLOCK_SPACE: Final[re.Pattern[str]] = re.compile(
@@ -1013,8 +1016,11 @@ class AddressNormalizer:
                 # '村松町愛媛製紙株式会社内', '基町ショッピングセンター内': inside a facility of that town
                 tail_text = f"{remainder} {tail_text}".strip()
                 remainder = ""
-            elif (remainder and not match.exact and not koaza_remainder(remainder)
-                    and not town_text.startswith(("大字", "字"))):
+            elif (remainder and not match.exact and not town_text.startswith(("大字", "字"))
+                    and (not koaza_remainder(remainder)
+                         # a lot-series letter ('甲', 'イ') leads a lot number; before a 丁目 of a town divided
+                         # into 丁目 it is a stray character ('高砂丁3-15-1', '芝公園丁四丁目')
+                         or (len(remainder) == 1 and entry.has_chome and chome_val is not None))):
                 partial_tail = remainder
             town_name = registered + remainder
             if remainder and entry.records and entry.records[0].kind == "1" and koaza_val is None:
