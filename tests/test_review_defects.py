@@ -166,3 +166,24 @@ def test_a_lot_in_a_chome_town_reads_in_english_and_back() -> None:
     res = jaden.normalize("東京都港区芝公園4番地2")
     assert res.romaji == "4-banchi-2 Shibakoen, Minato-ku, Tokyo 105-0011"
     assert jaden.normalize(res.romaji).canonical == res.canonical == "東京都港区芝公園4番地の2"
+
+
+# Found by the Japan-wide fuzz (Dec 2026): a registered town whose name holds a number written in kanji, as the
+# registry writes it, was cut at the number ('西十一線北三十号1' read as 西１１線北 30番 1号室)
+@pytest.mark.parametrize("text, canonical", [
+    ("北海道空知郡上富良野町西十一線北三十号1", "北海道空知郡上富良野町西十一線北三十号1番"),
+    ("北海道空知郡上富良野町西十一線北三十号", "北海道空知郡上富良野町西十一線北三十号"),
+    ("北海道空知郡上富良野町西11線北30号1", "北海道空知郡上富良野町西十一線北三十号1番"),     # digits, as before
+])
+def test_a_town_numbered_in_kanji_is_read_whole(text: str, canonical: str) -> None:
+    res = jaden.normalize(text)
+    assert res.canonical == canonical and res.components.town_verified is True
+
+
+@pytest.mark.parametrize("text, town", [
+    ("愛知県岡崎市上六名町木ノ座20番地", "上六名町木ノ座"),        # a numeral inside a word is not a number of the name
+    ("青森県平川市八幡崎宮本88番地", "八幡崎宮本"),
+    ("東京都港区六本木一丁目2-3", "六本木"),
+])
+def test_a_numeral_inside_a_word_stays_part_of_the_name(text: str, town: str) -> None:
+    assert jaden.normalize(text).components.town == town

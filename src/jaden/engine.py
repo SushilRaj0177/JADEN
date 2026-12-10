@@ -124,6 +124,10 @@ _INNER_BLOCK_SPACE: Final[re.Pattern[str]] = re.compile(
 # (nor rooms '201・202号室' or a floor)
 # Town text containing a number that is part of the name, not a block number:
 # '忠和1条', '芽室南2線', '五十嵐3の町', '古町通6番町', '五福1区'
+_KANJI_NUM_CHARS: Final[str] = "〇零一壱二弐三参四五六七八九十拾百千"
+_KANJI_NUMERAL_CHAR: Final[re.Pattern[str]] = re.compile(f"[{_KANJI_NUM_CHARS}]")
+# A number that is part of a name, by the word that follows it: '十一線', '三十号', '一条', '二番町'
+_NUMBERED_NAME: Final[re.Pattern[str]] = re.compile(r"\d+(?:線|号|条|区|地割|番町|丁(?!目)|通)")
 _NUMBERED_TOWN: Final[re.Pattern[str]] = re.compile(
     r"^\D*\d+(?:(?!\d|丁目|番(?!町|耕地)|号|-|の\d|\s|$)|丁目(?=[^\d\s\-番号の]))")
 # Locators that belong to the place even when unregistered: Iwate '8地割', land readjustment
@@ -1622,7 +1626,10 @@ class AddressNormalizer:
                                 candidates: Tuple[MunicipalityRecord, ...], pref_rec) -> Optional[str]:
         """The start of ``text`` when it is a registered town whose name contains a number."""
         gaz = self.gazetteer
-        if gaz is None or not (_NUMBERED_TOWN.match(text) or _STRUCTURAL_TOWN.match(text)):
+        # The number may be written in kanji, as the registry writes it ('西十一線北三十号'): then it must be a
+        # number of the name, followed by its numbering word, not a word that holds a numeral ('上六名町', '八幡崎')
+        kanji_numbered = _NUMBERED_TOWN.match(_KANJI_NUMERAL_CHAR.sub("1", text)) is not None
+        if gaz is None or not (_NUMBERED_TOWN.match(text) or _STRUCTURAL_TOWN.match(text) or kanji_numbered):
             return None
         if muni_rec is not None:
             pool = self.registry.wards_of(muni_rec) or [muni_rec]
@@ -1633,7 +1640,8 @@ class AddressNormalizer:
         best = None
         for m in pool:
             match = gaz.match_town(m.lg_code, text)
-            if match is not None and any(ch.isdigit() for ch in text[:match.consumed]):
+            if match is not None and (any(ch.isdigit() for ch in text[:match.consumed]) or (
+                    kanji_numbered and _NUMBERED_NAME.search(_KANJI_NUMERAL_CHAR.sub("1", text[:match.consumed])))):
                 if best is None or match.consumed > best:
                     best = match.consumed
         if best:
