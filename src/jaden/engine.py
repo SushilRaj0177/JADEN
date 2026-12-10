@@ -126,8 +126,14 @@ _INNER_BLOCK_SPACE: Final[re.Pattern[str]] = re.compile(
 # '忠和1条', '芽室南2線', '五十嵐3の町', '古町通6番町', '五福1区'
 _KANJI_NUM_CHARS: Final[str] = "〇零一壱二弐三参四五六七八九十拾百千"
 _KANJI_NUMERAL_CHAR: Final[re.Pattern[str]] = re.compile(f"[{_KANJI_NUM_CHARS}]")
-# A number that is part of a name, by the word that follows it: '十一線', '三十号', '一条', '二番町'
-_NUMBERED_NAME: Final[re.Pattern[str]] = re.compile(r"\d+(?:線|号|条|区|地割|番町|丁(?!目)|通)")
+# A number that is part of a name, by the word that follows it: '十一線', '三十号', '一条', '二番町' (and, in a name
+# the registry holds, '一号北', '六丁目', '三番')
+_NUMBERED_NAME: Final[re.Pattern[str]] = re.compile(r"\d+(?:線|号|条|区|地割|番町|丁(?!目)|通|丁目|番)")
+_NUMBER_MARKED: Final[re.Pattern[str]] = re.compile(r"\d+(?:号|丁目|番|線|条)")
+# Text that starts with a number and its mark ('1号北', '十一号地', '六丁目1'), or a name with a number and 番 before
+# its lot ('字百目木3番1')
+_NUMBER_FIRST_NAME: Final[re.Pattern[str]] = re.compile(r"^(?:大字|字)?\d+(?:号|丁目|番|線|条)")
+_NUMBER_BAN_NAME: Final[re.Pattern[str]] = re.compile(r"^\D+\d+(?:番|号)(?=\d)")
 _NUMBERED_TOWN: Final[re.Pattern[str]] = re.compile(
     r"^\D*\d+(?:(?!\d|丁目|番(?!町|耕地)|号|-|の\d|\s|$)|丁目(?=[^\d\s\-番号の]))")
 # Locators that belong to the place even when unregistered: Iwate '8地割', land readjustment
@@ -1024,7 +1030,8 @@ class AddressNormalizer:
                     and (not koaza_remainder(remainder)
                          # a lot-series letter ('甲', 'イ') leads a lot number; before a 丁目 of a town divided
                          # into 丁目 it is a stray character ('高砂丁3-15-1', '芝公園丁四丁目')
-                         or (len(remainder) == 1 and entry.has_chome and chome_val is not None))):
+                         or (len(remainder) == 1 and chome_val is not None
+                             and (entry.has_chome or block_dict["chome_explicit"])))):
                 partial_tail = remainder
             town_name = registered + remainder
             if remainder and entry.records and entry.records[0].kind == "1" and koaza_val is None:
@@ -1226,8 +1233,10 @@ class AddressNormalizer:
             # '高岡市立野村小学校' starts with the town 立野 but the rest is not part of an address
             town_verified = False
             notes.append(f"'{partial_tail}' after the town {match.entry.name if match else ''} is not part of an address")
-        elif (partial_tail and town_verified and match is not None
-              and (not unmarked_koaza(match, partial_tail) or (match.entry.has_chome and chome_val is not None))):
+        elif (partial_tail and town_verified and match is not None and lg_code and gaz is not None
+              and (not unmarked_koaza(match, partial_tail) or (match.entry.has_chome and chome_val is not None)
+                   # '天神町前町1': a registered town one character away (天神前町) beats reading '前町' as a 字
+                   or near_towns(gaz, lg_code, town_text))):
             # '芝公園園4-2-8' starts with the town 芝公園, but '園' is no 字 below it: a town divided into 丁目 has
             # none, and one stray character is no name. The town as written is not registered (the typo pass
             # then offers 芝公園).
@@ -1628,8 +1637,13 @@ class AddressNormalizer:
         gaz = self.gazetteer
         # The number may be written in kanji, as the registry writes it ('西十一線北三十号'): then it must be a
         # number of the name, followed by its numbering word, not a word that holds a numeral ('上六名町', '八幡崎')
-        kanji_numbered = _NUMBERED_TOWN.match(_KANJI_NUMERAL_CHAR.sub("1", text)) is not None
-        if gaz is None or not (_NUMBERED_TOWN.match(text) or _STRUCTURAL_TOWN.match(text) or kanji_numbered):
+        as_digits = _KANJI_NUMERAL_CHAR.sub("1", text)
+        kanji_numbered = _NUMBERED_TOWN.match(as_digits) is not None
+        # ... or starts with it ('一号北', '十一号地', '六丁目'), or holds one before its lot ('字百目木三番1'): only a name
+        # the registry holds is taken
+        number_named = bool(_NUMBER_FIRST_NAME.match(text) or _NUMBER_FIRST_NAME.match(as_digits)
+                            or _NUMBER_BAN_NAME.match(text) or _NUMBER_BAN_NAME.match(as_digits))
+        if gaz is None or not (_NUMBERED_TOWN.match(text) or _STRUCTURAL_TOWN.match(text) or kanji_numbered or number_named):
             return None
         if muni_rec is not None:
             pool = self.registry.wards_of(muni_rec) or [muni_rec]
@@ -1640,8 +1654,10 @@ class AddressNormalizer:
         best = None
         for m in pool:
             match = gaz.match_town(m.lg_code, text)
-            if match is not None and (any(ch.isdigit() for ch in text[:match.consumed]) or (
-                    kanji_numbered and _NUMBERED_NAME.search(_KANJI_NUMERAL_CHAR.sub("1", text[:match.consumed])))):
+            prefix = text[:match.consumed] if match is not None else ""
+            if match is not None and (
+                    (any(ch.isdigit() for ch in prefix) and (not number_named or _NUMBER_MARKED.search(prefix)))
+                    or ((kanji_numbered or number_named) and _NUMBERED_NAME.search(_KANJI_NUMERAL_CHAR.sub("1", prefix)))):
                 if best is None or match.consumed > best:
                     best = match.consumed
         if best:

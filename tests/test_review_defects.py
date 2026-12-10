@@ -187,3 +187,36 @@ def test_a_town_numbered_in_kanji_is_read_whole(text: str, canonical: str) -> No
 ])
 def test_a_numeral_inside_a_word_stays_part_of_the_name(text: str, town: str) -> None:
     assert jaden.normalize(text).components.town == town
+
+
+# Found by the Japan-wide fuzz (Dec 2026): towns whose registered name starts with, or holds, its number were read as
+# block numbers with no town ('六丁目1' in 下田市 is the town 六丁目, not 6丁目 of nothing)
+@pytest.mark.parametrize("text, town", [
+    ("静岡県下田市六丁目1", "六丁目"),
+    ("北海道上川郡東川町一号北1", "一号北"),
+    ("北海道上川郡東神楽町二十一号1", "二十一号"),
+    ("愛知県半田市十一号地1", "十一号地"),
+    ("愛知県知多郡武豊町字五号地1", "字五号地"),
+    ("宮城県加美郡加美町字百目木三番1", "字百目木三番"),
+    ("宮城県加美郡加美町字新諸畑一番1", "字新諸畑一番"),
+    ("宮城県遠田郡涌谷町字源右エ門沖名二号1", "字源右エ門沖名二号"),
+])
+def test_a_town_named_by_its_number_is_read(text: str, town: str) -> None:
+    res = jaden.normalize(text)
+    assert res.components.town == town and res.components.town_verified is True
+
+
+def test_an_address_with_no_town_still_has_none() -> None:
+    assert jaden.normalize("東京都港区4丁目2-8").components.town is None
+
+
+# Found by the Japan-wide fuzz (Dec 2026): a stray character read as a 字 below a town, although a registered town is
+# one character away; and a stray 丁 before a written 丁目 in a town whose 丁目 come from Japan Post
+@pytest.mark.parametrize("text, suggestion", [
+    ("京都府京都市下京区天神町前町1", "京都府京都市下京区天神前町1番"),
+    ("京都府京都市上京区上立売町東町1", "京都府京都市上京区上立売東町1番"),
+    ("北海道札幌市白石区平和通丁十七丁目北1", "北海道札幌市白石区平和通十七丁目北1番"),
+])
+def test_a_near_registered_town_beats_a_loose_reading(text: str, suggestion: str) -> None:
+    res = jaden.normalize(text)
+    assert res.components.town_verified is False and suggestion in res.suggestions
