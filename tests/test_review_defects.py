@@ -109,3 +109,24 @@ def test_municipalities_sharing_a_name_also_bring_the_towns_of_that_name() -> No
     assert any("422118" in c for c in v.ambiguous_candidates)   # 長崎県五島市
     assert any("282049" in c for c in v.ambiguous_candidates)   # 兵庫県西宮市
     assert len(v.ambiguous_candidates) > 4
+
+
+# Found by the demo's phone-user bot (Dec 2026): a stray character after a registered town was folded into the town
+# and the town reported as verified ('芝公園園', romaji 'Shibakoen 園')
+@pytest.mark.parametrize("text, town", [
+    ("東京都港区芝公園園4-2-8", "芝公園"),          # a doubled last character, before a 丁目
+    ("東京都港区芝公園公4-2-8", "芝公園"),          # one stray character
+    ("東京都千代田区丸の内内1-9-1", "丸の内"),
+])
+def test_stray_text_after_a_town_is_not_verified(text: str, town: str) -> None:
+    res = jaden.normalize(text)
+    assert res.components.town_verified is False
+    assert any(town in s for s in res.suggestions)
+    fixed = jaden.normalize(text, autocorrect=True)
+    assert fixed.components.town_verified is True and fixed.components.town == town
+    assert jaden.validate(text).reason != "VERIFIED_CHOME"
+
+
+def test_an_unmarked_aza_after_a_town_is_still_verified() -> None:
+    # '吉良町中野' + '郷中': a 字 written without 字 below a registered 大字 is part of a real address
+    assert jaden.normalize("愛知県西尾市吉良町中野郷中10").components.town_verified is True

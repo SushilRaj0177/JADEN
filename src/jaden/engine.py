@@ -1216,6 +1216,13 @@ class AddressNormalizer:
             # '高岡市立野村小学校' starts with the town 立野 but the rest is not part of an address
             town_verified = False
             notes.append(f"'{partial_tail}' after the town {match.entry.name if match else ''} is not part of an address")
+        elif (partial_tail and town_verified and match is not None
+              and (not unmarked_koaza(match, partial_tail) or (match.entry.has_chome and chome_val is not None))):
+            # '芝公園園4-2-8' starts with the town 芝公園, but '園' is no 字 below it: a town divided into 丁目 has
+            # none, and one stray character is no name. The town as written is not registered (the typo pass
+            # then offers 芝公園).
+            town_verified = False
+            notes.append(f"town '{town_text}' is not registered: '{partial_tail}' after {match.entry.name} is not part of its name")
 
         # '静岡県中央区日本橋兜町' names a ward the way 東京都中央区 is named, so the town found there shows the
         # prefecture is wrong. With the city written ('愛知県名古屋市中区住吉町', an old name), another city's
