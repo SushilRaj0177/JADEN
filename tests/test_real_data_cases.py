@@ -369,6 +369,19 @@ def test_english_line_of_a_town_named_with_no():
     assert jaden.normalize("東京都千代田区丸の内1-9-1").romaji == "1-9-1 Marunouchi, Chiyoda-ku, Tokyo 100-0005"
 
 
+@pytest.mark.parametrize("romaji, canonical", [
+    # Romaji in Japanese order with the prefecture written last: the prefecture is not a building after the lot
+    ("Minato-ku Shibakoen 4-2-8, Tokyo 105-0011", "東京都港区芝公園4丁目2番8号"),
+    ("Toyooka-shi Chuomachi 2-4, Hyogo", "兵庫県豊岡市中央町2番4号"),
+    ("Setagaya-ku Shimouma 1-2-3 Tokyo", "東京都世田谷区下馬1丁目2番3号"),
+    ("Sapporo-shi Chuo-ku Kita 1 Nishi 2, Hokkaido", "北海道札幌市中央区北1条西2丁目"),
+    ("Fuchu-shi Miyamachi 1-1, Tokyo", "東京都府中市宮町1丁目1番"),           # 府中市 is in 広島県 too
+    ("Minato-ku Shibakoen 4-2-8, Tokyo, Grand Maison 302", "東京都港区芝公園4丁目2番8号 Grand Maison 302"),
+])
+def test_romaji_in_japanese_order_with_the_prefecture_last(romaji, canonical):
+    assert jaden.normalize(romaji).canonical == canonical
+
+
 # --- the municipality written wrongly --------------------------------------------------------
 
 @pytest.mark.parametrize("address, lg_code, canonical", [

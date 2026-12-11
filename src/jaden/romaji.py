@@ -435,15 +435,24 @@ def romaji_to_japanese(text: str) -> Optional[Tuple[str, List[str]]]:
             segments = segments[:pref_at[-1] + 1]
 
     # Prefecture and municipality: at the end in English order, at the start in Japanese order
-    pref, muni_lgs, explicit_muni, locality = _peel(segments, idx, True, None)
+    right_read = _peel(segments, idx, True, None)
+    pref, muni_lgs, explicit_muni, locality = right_read
     left_read = _peel(segments, idx, False, None)
 
     def strength(read: Tuple[Optional[str], Optional[Set[str]], bool, List[str]]) -> Tuple[int, int, int]:
         return (read[1] is not None, read[2], read[0] is not None)
-    if muni_lgs is None or strength(left_read) > strength((pref, muni_lgs, explicit_muni, locality)):
+    if muni_lgs is None or strength(left_read) > strength(right_read):
         # Japanese order ('Chiba, Yachiyo-shi, 55-1 Shimada'): the end holds the town, not a municipality
         if left_read[1] is not None:
             pref, muni_lgs, explicit_muni, locality = left_read
+            end_pref, left_lgs = right_read[0], left_read[1]
+            if (end_pref is not None and right_read[1] is None and pref in (None, end_pref)
+                    and any(lg[:2] == end_pref for lg in left_lgs)):
+                # 'Minato-ku Shibakoen 4-2-8, Tokyo': the prefecture written last is not part of the town
+                p_end, m_end, _, unpeeled = _peel(locality, idx, True, None)
+                if p_end == end_pref and m_end is None:
+                    pref, locality = end_pref, unpeeled
+                    muni_lgs = {lg for lg in left_lgs if lg[:2] == end_pref}
         elif muni_lgs is None and pref is not None:
             pref2, muni2, explicit2, locality2 = _peel(locality, idx, False, pref)
             if muni2 is not None:
