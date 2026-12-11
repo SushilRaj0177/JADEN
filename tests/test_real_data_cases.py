@@ -260,14 +260,67 @@ def test_romaji_is_hepburn_whatever_the_source_file_spells():
     ("ICHINOMIYA", "イチノミヤ", "一ノ宮", "ICHINOMIYA"),
     ("HACCHOUDAIRA", "ハッチョウダイラ", "八丁平", "HATCHODAIRA"),
     ("NAKATADO GUN MANNOU CHOU", "ナカタドグンマンノウチョウ", "仲多度郡まんのう町", "NAKATADO GUN MANNO CHO"),  # 満濃
-    # Kanji next to kanji show no break, and romaji that reads the name differently from the kana gives
-    # nothing to go by: both fold as before
+    # Without the readings of their kanji, kanji next to kanji show no break, and romaji that reads the name
+    # differently from the kana gives nothing to go by: both fold as before
     ("YAMANOUCHI", "ヤマノウチ", "山内", "YAMANOCHI"),
     ("HONJOU", "ホンジョ", "本所", "HONJO"),
 ])
 def test_long_vowels_fold_only_inside_one_word(romaji, kana, name, hepburn):
     from jaden.data.build_gazetteer import _hepburn
     assert _hepburn(romaji, kana, name) == hepburn
+
+
+# Names to learn kanji readings from, the way the build learns them from every name Japan Post reads. Each kanji
+# of the cases below is also read in names without its neighbour there
+_KANJI_READING_NAMES = [
+    ("豊田", "トヨタ"), ("豊川", "トヨカワ"), ("豊橋", "トヨハシ"), ("豊中", "トヨナカ"), ("豊島", "トヨシマ"),
+    ("岡山", "オカヤマ"), ("岡崎", "オカザキ"), ("岡田", "オカダ"), ("静岡", "シズオカ"), ("福岡", "フクオカ"),
+    ("下田", "シモダ"), ("下川", "シモカワ"), ("下山", "シモヤマ"), ("下館", "シモダテ"), ("下北", "シモキタ"),
+    ("馬越", "ウマコシ"), ("馬木", "ウマキ"), ("馬立", "ウマタテ"), ("馬路", "ウマジ"), ("馬瀬", "ウマセ"),
+    ("福田", "フクダ"), ("福島", "フクシマ"), ("福井", "フクイ"), ("福山", "フクヤマ"), ("福原", "フクハラ"),
+    ("浦和", "ウラワ"), ("浦安", "ウラヤス"), ("浦河", "ウラカワ"), ("浦賀", "ウラガ"), ("浦田", "ウラタ"),
+    ("山田", "ヤマダ"), ("山口", "ヤマグチ"), ("山本", "ヤマモト"), ("山下", "ヤマシタ"), ("中山", "ナカヤマ"),
+    ("内田", "ウチダ"), ("内山", "ウチヤマ"), ("内野", "ウチノ"), ("宮内", "ミヤウチ"), ("竹内", "タケウチ"),
+    ("梅田", "ウメダ"), ("梅林", "ウメバヤシ"), ("梅原", "ウメハラ"), ("梅沢", "ウメザワ"), ("梅島", "ウメジマ"),
+    ("青山", "アオヤマ"), ("青木", "アオキ"), ("青森", "アオモリ"), ("青葉", "アオバ"), ("青田", "アオタ"),
+    ("相川", "アイカワ"), ("相原", "アイハラ"), ("有馬", "アリマ"), ("群馬", "グンマ"), ("対馬", "ツシマ"),
+    ("蒲生", "ガモウ"), ("柳生", "ヤギュウ"), ("丹生", "ニュウ"),
+    ("豊岡", "トヨオカ"), ("下馬", "シモウマ"), ("福浦", "フクウラ"), ("山内", "ヤマノウチ"), ("青梅", "オウメ"),
+    ("相馬", "ソウマ"), ("麻生", "アソウ"), ("東京", "トウキョウ"),
+]
+
+
+@pytest.fixture(scope="module")
+def kanji_readings():
+    from jaden.data.kanji_readings import KanjiReadings
+    return KanjiReadings.learn(_KANJI_READING_NAMES)
+
+
+@pytest.mark.parametrize("romaji, kana, name, hepburn", [
+    # Two vowels of two words are two sounds, between two kanji too
+    ("TOYOOKA", "トヨオカ", "豊岡", "TOYOOKA"),           # 豊 トヨ + 岡 オカ
+    ("SHIMOUMA", "シモウマ", "下馬", "SHIMOUMA"),
+    ("FUKUURA", "フクウラ", "福浦", "FUKUURA"),
+    ("YAMANOUCHI", "ヤマノウチ", "山内", "YAMANOUCHI"),   # the particle ノ is said, not written
+    # One long vowel, or nothing to tell by: fold as before
+    ("TOUKYOU", "トウキョウ", "東京", "TOKYO"),
+    ("SOUMA", "ソウマ", "相馬", "SOMA"),                  # other names read 相 アイ: no reading fits ソウマ
+    ("OUME", "オウメ", "青梅", "OME"),                    # nor 青 アオ オウメ
+    ("ASOU", "アソウ", "麻生", "ASO"),                    # 生 ウ only ever lengthens the vowel before it (蒲生, 柳生)
+])
+def test_long_vowels_fold_only_inside_one_word_of_kanji(kanji_readings, romaji, kana, name, hepburn):
+    from jaden.data.build_gazetteer import _hepburn
+    assert _hepburn(romaji, kana, name, kanji_readings) == hepburn
+
+
+def test_kanji_readings_do_not_depend_on_the_order_of_the_names(kanji_readings):
+    from jaden.data.kana import _kana_units
+    from jaden.data.kanji_readings import KanjiReadings
+    again = KanjiReadings.learn(list(reversed(_KANJI_READING_NAMES)) + _KANJI_READING_NAMES[:5])
+    assert again.readings == kanji_readings.readings
+    for name, kana in _KANJI_READING_NAMES:
+        units = _kana_units(kana)
+        assert again.word_starts(name, units) == kanji_readings.word_starts(name, units), name
 
 
 @pytest.mark.parametrize("lg_code, town, romaji", [
@@ -278,6 +331,16 @@ def test_long_vowels_fold_only_inside_one_word(romaji, kana, name, hepburn):
     ("131016", "霞が関", "KASUMIGASEKI"),
     ("132241", "一ノ宮", "ICHINOMIYA"),        # 多摩市
     ("152161", "一の宮", "ICHINOMIYA"),        # 糸魚川市
+    # two kanji, two words
+    ("131121", "下馬", "SHIMOUMA"),            # 世田谷区
+    ("141089", "福浦", "FUKUURA"),             # 横浜市金沢区
+    ("122084", "横内", "YOKOUCHI"),            # 野田市
+    ("042056", "細尾", "HOSOO"),               # 気仙沼市
+    ("384224", "河内", "KAWANOUCHI"),          # 内子町, read カワノウチ
+    # one long vowel
+    ("132055", "東青梅", "HIGASHIOME"),        # 青梅市
+    ("152064", "相馬", "SOMA"),                # 新発田市
+    ("082333", "麻生", "ASO"),                 # 行方市
 ])
 def test_bundled_town_romaji_keeps_the_words_of_the_name(lg_code, town, romaji):
     from jaden.core.townkey import town_key
@@ -290,6 +353,12 @@ def test_bundled_town_romaji_keeps_the_words_of_the_name(lg_code, town, romaji):
     ("213829", "AMPACHI GUN WANOUCHI CHO"),            # 輪之内町
     ("462136", "NISHINOOMOTE SHI"),                    # 西之表市
     ("374067", "NAKATADO GUN MANNO CHO"),              # まんのう町
+    ("282090", "TOYOOKA SHI"),                         # 豊岡市
+    ("422088", "MATSUURA SHI"),                        # 松浦市
+    ("016420", "HIROO GUN HIROO CHO"),                 # 広尾郡広尾町
+    ("462179", "SOO SHI"),                             # 曽於市
+    ("072095", "SOMA SHI"),                            # 相馬市: one long vowel
+    ("132055", "OME SHI"),                             # 青梅市
 ])
 def test_bundled_municipality_romaji_keeps_the_words_of_the_name(lg_code, romaji):
     from jaden.readings import _municipality_readings
