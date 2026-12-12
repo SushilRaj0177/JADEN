@@ -194,3 +194,27 @@ def test_kyoto_street_clause_end_to_end_validation():
     assert val_ward.valid is True
     assert val_ward.lg_code == "261041"
 
+
+
+def test_town_in_several_wards_of_a_city_lists_those_wards():
+    """京都市骨屋町: the town is in 中京区 and 下京区, so those two are the candidates, not all 11 wards."""
+    res = normalize("京都市骨屋町")
+    comp = res.components
+    assert comp.lg_code is None
+    assert comp.is_ambiguous is True
+    assert comp.ambiguous_candidates == ("京都府京都市中京区 (261041)", "京都府京都市下京区 (261068)")
+    assert "town '骨屋町' is registered in 2 wards of 京都市: 中京区, 下京区" in res.notes
+    assert not any("not registered" in n for n in res.notes)
+    assert validate("京都市骨屋町").status == ValidationStatus.AMBIGUOUS.value
+
+    four = normalize("京都府京都市菱屋町1")
+    assert len(four.components.ambiguous_candidates) == 4
+    assert any("registered in 4 wards of 京都市" in n for n in four.notes)
+
+
+def test_town_in_no_ward_of_a_city_still_says_so():
+    """A town registered in no ward keeps the old note and every ward as a candidate."""
+    res = normalize("京都市存在しない町")
+    assert res.components.lg_code is None
+    assert len(res.components.ambiguous_candidates) == 11
+    assert "town '存在しない町' is not registered in any ward of 京都市" in res.notes

@@ -165,6 +165,7 @@ class TownResolution:
     postal_consistent: Optional[bool] = None
     postal_municipalities: Tuple[str, ...] = ()
     town_registered_elsewhere: Tuple[str, ...] = ()     # same-named municipalities elsewhere that have the town
+    matched_in: Tuple[MunicipalityRecord, ...] = ()     # unresolved: the candidates where the town itself matched
     notes: Tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -314,6 +315,7 @@ def resolve_town(
     checks = [_check(gaz, m, town_text, chome, postal, chome_explicit, first_number, len(candidates) == 1, one_place)
               for m in candidates]
 
+    matched: Tuple[MunicipalityRecord, ...] = ()
     if len(checks) == 1:
         chosen: Optional[TownCheck] = checks[0]
         resolved = False
@@ -353,10 +355,11 @@ def resolve_town(
         else:
             chosen, resolved = None, False
             remaining = tuple(c.municipality for c in fitting) if fitting else tuple(candidates)
+            matched = tuple(c.municipality for c in fitting if c.town_found)
 
     if chosen is None:
         return TownResolution(remaining_candidates=remaining, postal_code=postal_code,
-                              postal_municipalities=postal_lgs, notes=tuple(notes))
+                              postal_municipalities=postal_lgs, matched_in=matched, notes=tuple(notes))
 
     match = chosen.match
     town_verified: Optional[bool] = None

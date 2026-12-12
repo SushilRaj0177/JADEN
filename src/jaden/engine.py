@@ -1220,15 +1220,24 @@ class AddressNormalizer:
                 notes.append(f"no town is written: the numbers cannot be placed in {muni_rec.name}")
         if (town_res is not None and town_res.municipality is None and town_text and muni_rec is not None
                 and not is_ambiguous and gaz is not None and self.registry.wards_of(muni_rec)):
-            # A designated city whose wards were searched without success ('札幌市立白石中学校'): the
-            # address cannot be placed in a ward, so it is not settled
-            town_verified = False
-            notes.append(f"town '{town_text}' is not registered in any ward of {muni_rec.name}")
-            if not town_text.startswith("立"):         # '…市立…' is a facility name (validate says so)
-                wards = self.registry.wards_of(muni_rec)
+            # A designated city whose wards were searched without settling one: the address cannot be placed
+            # in a ward. Either the town is in several wards ('京都市骨屋町': 中京区 and 下京区 both have one),
+            # and those are the candidates, or in none ('札幌市立白石中学校')
+            wards = self.registry.wards_of(muni_rec)
+            found_in = [w for w in town_res.matched_in if w in wards]
+            if len(found_in) > 1:
+                notes.append(f"town '{town_text}' is registered in {len(found_in)} wards of {muni_rec.name}: "
+                             + ", ".join(w.ward or w.name for w in found_in))
                 is_ambiguous = True
-                ambiguous_candidates = tuple(f"{w.prefecture_name}{w.name} ({w.lg_code})" for w in wards)
+                ambiguous_candidates = tuple(f"{w.prefecture_name}{w.name} ({w.lg_code})" for w in found_in)
                 lg_code = None
+            else:
+                town_verified = False
+                notes.append(f"town '{town_text}' is not registered in any ward of {muni_rec.name}")
+                if not town_text.startswith("立"):         # '…市立…' is a facility name (validate says so)
+                    is_ambiguous = True
+                    ambiguous_candidates = tuple(f"{w.prefecture_name}{w.name} ({w.lg_code})" for w in wards)
+                    lg_code = None
         if partial_tail and town_verified and not has_numbers:
             # '高岡市立野村小学校' starts with the town 立野 but the rest is not part of an address
             town_verified = False
